@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Lexi.Io</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #2f5a2a; font-family: "Segoe UI", Arial, sans-serif; user-select: none; }
+  canvas { display: block; }
+  .screen {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 14px;
+    background: rgba(20, 40, 18, 0.82); color: #fff; z-index: 10; text-align: center; padding: 20px;
+    overflow-y: auto;
+  }
+  .hidden { display: none !important; }
+  h1 { font-size: 64px; letter-spacing: 1px; color: #ffe066; text-shadow: 0 4px 0 #b8860b; }
+  .tag { font-size: 18px; opacity: 0.9; }
+  input {
+    font-size: 20px; padding: 10px 14px; border-radius: 10px; border: none; width: 240px; text-align: center; outline: none;
+  }
+  button {
+    font-size: 22px; padding: 10px 40px; border-radius: 10px; border: none; cursor: pointer;
+    background: #ffd23f; color: #3a2a00; font-weight: bold; box-shadow: 0 4px 0 #b8860b;
+  }
+  button:active { transform: translateY(2px); box-shadow: 0 2px 0 #b8860b; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .help { font-size: 14px; line-height: 1.7; opacity: 0.8; max-width: 420px; }
+  .colors { display: flex; gap: 8px; }
+  .swatch { width: 30px; height: 30px; border-radius: 50%; cursor: pointer; border: 3px solid transparent; }
+  .swatch.on { border-color: #fff; }
+  #best { font-size: 15px; opacity: 0.8; }
+  #servers { display: flex; flex-direction: column; gap: 6px; width: 280px; }
+  .srv {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 9px 14px; border-radius: 10px; background: rgba(255,255,255,0.12); cursor: pointer;
+    border: 2px solid transparent; font-size: 16px;
+  }
+  .srv:hover { background: rgba(255,255,255,0.2); }
+  .srv.on { border-color: #ffe066; background: rgba(255,224,102,0.18); }
+  .srv.full { opacity: 0.45; cursor: default; }
+  .srv .count { font-size: 14px; opacity: 0.85; }
+  .label { font-size: 14px; opacity: 0.7; margin-bottom: -6px; }
+  #status { font-size: 14px; color: #ffb3b3; min-height: 18px; }
+  #results { display: flex; flex-direction: column; gap: 4px; width: 260px; font-size: 17px; }
+  #results div { display: flex; justify-content: space-between; padding: 4px 10px; border-radius: 6px; background: rgba(255,255,255,0.08); }
+  #results .me { background: rgba(255,224,102,0.25); }
+  #endRank { font-size: 26px; }
+  #nextIn { font-size: 15px; opacity: 0.8; }
+  #leaveBtn {
+    position: fixed; bottom: 12px; right: 12px; z-index: 5; font-size: 14px; padding: 6px 14px;
+    box-shadow: 0 3px 0 #b8860b;
+  }
+  .small { font-size: 16px; padding: 8px 24px; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="menu" class="screen">
+  <h1>Lexi.Io</h1>
+  <div class="tag">Be a bee. Claim flowers. Avoid wasps.</div>
+  <input id="nameInput" maxlength="12" placeholder="Your name">
+  <div class="colors" id="colors"></div>
+  <div class="label">Servers</div>
+  <div id="servers"><div class="srv">Loading...</div></div>
+  <button id="playBtn">Play</button>
+  <div id="status"></div>
+  <div class="help">
+    Move: mouse or finger<br>
+    Dash: click, space, or double tap<br>
+    Hover on a flower to claim it. Your flowers make honey.<br>
+    Most honey when time runs out wins.
+  </div>
+  <div id="best"></div>
+</div>
+
+<div id="end" class="screen hidden">
+  <h1>Time Up</h1>
+  <div id="endRank"></div>
+  <div id="results"></div>
+  <div id="nextIn"></div>
+  <button id="endLeave" class="small">Leave</button>
+</div>
+
+<button id="leaveBtn" class="hidden">Leave</button>
+
+<script>
+(() => {
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+let W = 0, H = 0;
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  canvas.width = W * dpr; canvas.height = H * dpr;
+  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+const COLORS = ['#ff5d73', '#4dabf7', '#b197fc', '#ff922b', '#20c997', '#f06595'];
+const FLOWER_R = 26;
+let WORLD = 2800, CLAIM_TIME = 1.1, DASH_CD = 2.5;
+
+const $ = id => document.getElementById(id);
+const menu = $('menu'), endScreen = $('end'), statusEl = $('status');
+
+// ---------- menu ----------
+let chosenColor = localStorage.getItem('lexi_color') || COLORS[0];
+if (!COLORS.includes(chosenColor)) chosenColor = COLORS[0];
+COLORS.forEach(c => {
+  const s = document.createElement('div');
+  s.className = 'swatch' + (c === chosenColor ? ' on' : '');
+  s.style.background = c;
+  s.onclick = () => {
+    chosenColor = c;
+    localStorage.setItem('lexi_color', c);
+    document.querySelectorAll('.swatch').forEach(x => x.classList.remove('on'));
+    s.classList.add('on');
+  };
+  $('colors').appendChild(s);
+});
+const nameInput = $('nameInput');
+nameInput.value = localStorage.getItem('lexi_name') || '';
+function showBest() {
+  const b = +localStorage.getItem('lexi_best') || 0;
+  $('best').textContent = b ? 'Best: ' + b + ' honey' : '';
+}
+showBest();
+
+let serverList = [];
+let chosenServer = localStorage.getItem('lexi_server') || null;
+async function loadServers() {
+  if (menu.classList.contains('hidden')) return;
+  try {
+    const res = await fetch('/api/servers', { cache: 'no-store' });
+    serverList = await res.json();
+    if (!serverList.some(s => s.name === chosenServer && s.players < s.max)) {
+      // pick the busiest server that still has room
+      const open = serverList.filter(s => s.players < s.max).sort((a, b) => b.players - a.players);
+      chosenServer = open.length ? open[0].name : null;
+    }
+    renderServers();
+    if (statusEl.textContent === 'Cannot reach the game server.') statusEl.textContent = '';
+  } catch {
+    $('servers').innerHTML = '<div class="srv">Offline</div>';
+    statusEl.textContent = 'Cannot reach the game server.';
+  }
+}
+function renderServers() {
+  const box = $('servers');
+  box.innerHTML = '';
+  for (const s of serverList) {
+    const full = s.players >= s.max;
+    const row = document.createElement('div');
+    row.className = 'srv' + (s.name === chosenServer ? ' on' : '') + (full ? ' full' : '');
+    const n = document.createElement('span'); n.textContent = s.name;
+    const c = document.createElement('span'); c.className = 'count';
+    c.textContent = s.players + '/' + s.max + ' players' + (full ? ' (full)' : '');
+    row.append(n, c);
+    if (!full) row.onclick = () => { chosenServer = s.name; localStorage.setItem('lexi_server', s.name); renderServers(); };
+    box.appendChild(row);
+  }
+}
+loadServers();
+setInterval(loadServers, 3000);
+
+// ---------- network ----------
+let ws = null, myId = 0, flowers = [], joined = false;
+let snaps = [];        // [{time, data}]
+let popups = [];
+let latest = null;
+
+function connect(onOpen) {
+  if (ws && ws.readyState === 1) return onOpen();
+  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  ws = new WebSocket(proto + location.host);
+  ws.onopen = onOpen;
+  ws.onmessage = e => handle(JSON.parse(e.data));
+  ws.onclose = () => {
+    ws = null;
+    if (joined) {
+      joined = false;
+      backToMenu();
+      statusEl.textContent = 'Lost connection to the server.';
+    }
+  };
+}
+
+function handle(m) {
+  if (m.t === 'welcome') {
+    myId = m.id; WORLD = m.world; CLAIM_TIME = m.claimTime; DASH_CD = m.dashCd;
+    flowers = m.flowers.map(([x, y, petals, spin]) => ({ x, y, petals, spin }));
+    snaps = []; popups = []; latest = null; joined = true; savedResult = false;
+    menu.classList.add('hidden');
+    $('leaveBtn').classList.remove('hidden');
+    statusEl.textContent = '';
+  } else if (m.t === 's') {
+    snaps.push({ time: performance.now(), data: m });
+    if (snaps.length > 3) snaps.shift();
+    latest = m;
+    onPhase(m);
+  } else if (m.t === 'e') {
+    popups.push({ x: m.x, y: m.y - 32, text: m.text, color: m.color, t: 1.2 });
+  } else if (m.t === 'err') {
+    statusEl.textContent = m.msg;
+    loadServers();
+  }
+}
+
+function join() {
+  if (!chosenServer) { statusEl.textContent = 'Pick a server first.'; return; }
+  localStorage.setItem('lexi_name', nameInput.value.trim());
+  statusEl.textContent = 'Joining...';
+  connect(() => ws.send(JSON.stringify({ t: 'join', room: chosenServer, name: nameInput.value.trim() || 'Bee', color: chosenColor })));
+}
+
+function leave() {
+  if (ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'leave' }));
+  joined = false;
+  backToMenu();
+}
+
+function backToMenu() {
+  endScreen.classList.add('hidden');
+  $('leaveBtn').classList.add('hidden');
+  menu.classList.remove('hidden');
+  showBest();
+  loadServers();
+}
+
+$('playBtn').onclick = join;
+$('leaveBtn').onclick = leave;
+$('endLeave').onclick = leave;
+nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') join(); });
+
+// ---------- round end ----------
+let savedResult = false;
+function onPhase(m) {
+  if (!joined) return;
+  if (m.ph === 'break' && m.r) {
+    endScreen.classList.remove('hidden');
+    const rank = m.r.findIndex(r => r.id === myId) + 1;
+    const me = m.r.find(r => r.id === myId);
+    const ends = ['st', 'nd', 'rd'];
+    $('endRank').textContent = rank === 1 ? 'You won!' : rank ? 'You placed ' + rank + (ends[rank - 1] || 'th') : 'Last round';
+    const box = $('results');
+    box.innerHTML = '';
+    m.r.slice(0, 5).forEach((r, i) => {
+      const d = document.createElement('div');
+      if (r.id === myId) d.className = 'me';
+      const a = document.createElement('span'); a.textContent = (i + 1) + '. ' + r.n;
+      a.style.borderLeft = '4px solid ' + r.c; a.style.paddingLeft = '6px';
+      const b = document.createElement('span'); b.textContent = r.h;
+      d.append(a, b); box.appendChild(d);
+    });
+    $('nextIn').textContent = 'Next round in ' + Math.ceil(m.tl);
+    if (!savedResult && me) {
+      savedResult = true;
+      const best = +localStorage.getItem('lexi_best') || 0;
+      if (me.h > best) localStorage.setItem('lexi_best', me.h);
+    }
+  } else if (m.ph === 'play') {
+    endScreen.classList.add('hidden');
+    savedResult = false;
+  }
+}
+
+// ---------- input ----------
+let mouse = { x: 0, y: 0, active: false }, wantDash = false;
+canvas.addEventListener('mousemove', e => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.active = true; });
+canvas.addEventListener('mousedown', () => { wantDash = true; });
+canvas.addEventListener('touchstart', e => {
+  const t = e.touches[0]; mouse.x = t.clientX; mouse.y = t.clientY; mouse.active = true;
+  if (e.touches.length > 1) wantDash = true;
+  e.preventDefault();
+}, { passive: false });
+canvas.addEventListener('touchmove', e => {
+  const t = e.touches[0]; mouse.x = t.clientX; mouse.y = t.clientY; e.preventDefault();
+}, { passive: false });
+let lastTap = 0;
+canvas.addEventListener('touchend', () => {
+  const now = performance.now();
+  if (now - lastTap < 280) wantDash = true;
+  lastTap = now;
+});
+window.addEventListener('keydown', e => {
+  if (e.code === 'Space' && joined && document.activeElement !== nameInput) { wantDash = true; e.preventDefault(); }
+});
+
+setInterval(() => {
+  if (!joined || !ws || ws.readyState !== 1) { wantDash = false; return; }
+  let a = 0, m = 0;
+  if (mouse.active) {
+    const dx = mouse.x - W / 2, dy = mouse.y - H / 2, len = Math.hypot(dx, dy);
+    if (len > 4) { a = Math.atan2(dy, dx); m = Math.min(1, len / 120); }
+  }
+  ws.send(JSON.stringify({ t: 'in', a: Math.round(a * 1000) / 1000, m: Math.round(m * 100) / 100, d: wantDash ? 1 : 0 }));
+  wantDash = false;
+}, 50);
+
+// ---------- interpolation ----------
+function lerpAngle(a, b, t) {
+  let d = b - a; while (d > Math.PI) d -= Math.PI * 2; while (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}
+function view() {
+  // returns bees and wasps smoothed between the last two server updates
+  if (!latest) return null;
+  const cur = snaps[snaps.length - 1], prev = snaps[snaps.length - 2];
+  if (!prev) return { bees: cur.data.b.map(toBee), wasps: cur.data.w.map(toWasp) };
+  const t = Math.min(1, (performance.now() - cur.time) / 50);
+  const prevBees = new Map(prev.data.b.map(b => [b[0], b]));
+  const bees = cur.data.b.map(b => {
+    const o = toBee(b), p = prevBees.get(b[0]);
+    if (p) { o.x = p[3] + (b[3] - p[3]) * t; o.y = p[4] + (b[4] - p[4]) * t; o.angle = lerpAngle(p[5], b[5], t); }
+    return o;
+  });
+  const wasps = cur.data.w.map((w, i) => {
+    const o = toWasp(w), p = prev.data.w[i];
+    if (p) { o.x = p[0] + (w[0] - p[0]) * t; o.y = p[1] + (w[1] - p[1]) * t; o.a = lerpAngle(p[2], w[2], t); }
+    return o;
+  });
+  return { bees, wasps };
+}
+const toBee = b => ({ id: b[0], name: b[1], color: b[2], x: b[3], y: b[4], angle: b[5], stun: b[6], dash: b[7], honey: b[8], owned: b[9], bot: b[10], dashCd: b[11] });
+const toWasp = w => ({ x: w[0], y: w[1], a: w[2] });
+
+// ---------- draw ----------
+let grass = [];
+for (let i = 0; i < 500; i++) grass.push({ x: Math.random() * WORLD, y: Math.random() * WORLD, s: 4 + Math.random() * 5 });
+let camX = WORLD / 2, camY = WORLD / 2;
+
+function drawFlower(f, owner, claim, t) {
+  ctx.save();
+  ctx.translate(f.x, f.y);
+  ctx.rotate(f.spin + Math.sin(t * 0.8 + f.x) * 0.08);
+  ctx.fillStyle = owner ? owner.color : '#ffffff';
+  for (let i = 0; i < f.petals; i++) {
+    ctx.rotate(Math.PI * 2 / f.petals);
+    ctx.beginPath(); ctx.ellipse(FLOWER_R * 0.55, 0, FLOWER_R * 0.55, FLOWER_R * 0.32, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.fillStyle = owner ? '#ffe066' : '#f4d35e';
+  ctx.beginPath(); ctx.arc(0, 0, FLOWER_R * 0.35, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  if (claim) {
+    ctx.strokeStyle = claim.color; ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, FLOWER_R + 10, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * claim.p);
+    ctx.stroke();
+  }
+}
+
+function drawBee(b, t) {
+  ctx.save();
+  ctx.translate(b.x, b.y);
+  if (b.stun) ctx.globalAlpha = 0.5 + 0.5 * Math.abs(Math.sin(t * 12));
+  ctx.rotate(b.angle);
+  const flap = Math.sin(t * 40 + b.id) * 0.35;
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.beginPath(); ctx.ellipse(-2, -12, 9, 6, -0.5 + flap, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-2, 12, 9, 6, 0.5 - flap, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = b.color;
+  ctx.beginPath(); ctx.ellipse(0, 0, 17, 12, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#222';
+  ctx.fillRect(-6, -11, 4, 22); ctx.fillRect(2, -11, 4, 22);
+  ctx.beginPath(); ctx.arc(15, 0, 7, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(18, -3, 2, 0, Math.PI * 2); ctx.arc(18, 3, 2, 0, Math.PI * 2); ctx.fill();
+  if (b.dash) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.6)'; ctx.lineWidth = 2;
+    for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.moveTo(-22, i * 7); ctx.lineTo(-38, i * 7); ctx.stroke(); }
+  }
+  ctx.restore();
+  ctx.fillStyle = b.id === myId ? '#ffe066' : '#fff';
+  ctx.font = 'bold 13px Segoe UI, Arial'; ctx.textAlign = 'center';
+  ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 3;
+  ctx.strokeText(b.name, b.x, b.y - 24); ctx.fillText(b.name, b.x, b.y - 24);
+}
+
+function drawWasp(w, t) {
+  ctx.save();
+  ctx.translate(w.x, w.y); ctx.rotate(w.a);
+  const flap = Math.sin(t * 50) * 0.4;
+  ctx.fillStyle = 'rgba(220,220,255,0.6)';
+  ctx.beginPath(); ctx.ellipse(-4, -14, 11, 6, -0.6 + flap, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-4, 14, 11, 6, 0.6 - flap, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#111';
+  ctx.beginPath(); ctx.ellipse(-8, 0, 15, 9, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffd43b';
+  ctx.fillRect(-14, -8, 4, 16); ctx.fillRect(-6, -8, 4, 16);
+  ctx.fillStyle = '#111';
+  ctx.beginPath(); ctx.ellipse(10, 0, 7, 6, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-23, -2); ctx.lineTo(-31, 0); ctx.lineTo(-23, 2); ctx.fill();
+  ctx.fillStyle = '#ff3b3b';
+  ctx.beginPath(); ctx.arc(14, -3, 2, 0, Math.PI * 2); ctx.arc(14, 3, 2, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function outlined(text, x, y) {
+  ctx.strokeStyle = 'rgba(0,0,0,0.45)'; ctx.lineWidth = 4;
+  ctx.strokeText(text, x, y); ctx.fillText(text, x, y);
+}
+
+function drawHUD(bees, wasps, me, ownerOf) {
+  const tl = latest.tl;
+  const m = Math.floor(tl / 60), s = Math.floor(tl % 60);
+  ctx.textAlign = 'center'; ctx.font = 'bold 26px Segoe UI, Arial';
+  ctx.fillStyle = latest.ph === 'play' && tl < 20 ? '#ff8787' : '#fff';
+  outlined(latest.ph === 'play' ? m + ':' + String(s).padStart(2, '0') : 'Break', W / 2, 36);
+
+  if (me) {
+    ctx.textAlign = 'left'; ctx.font = 'bold 18px Segoe UI, Arial'; ctx.fillStyle = '#fff';
+    outlined('Honey: ' + me.honey + '   Flowers: ' + me.owned, 16, 32);
+    const ready = me.dashCd <= 0;
+    ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(16, 44, 120, 10);
+    ctx.fillStyle = ready ? '#ffe066' : '#aaa';
+    ctx.fillRect(16, 44, 120 * (1 - Math.min(1, me.dashCd / DASH_CD)), 10);
+    ctx.font = '12px Segoe UI, Arial'; ctx.fillStyle = '#fff';
+    ctx.fillText(ready ? 'Dash ready' : 'Dash', 142, 53);
+  }
+
+  const sorted = bees.slice().sort((a, b) => b.honey - a.honey);
+  const bw = 190, bx = W - bw - 12, by = 12;
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.fillRect(bx, by, bw, 28 + sorted.length * 20);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 15px Segoe UI, Arial'; ctx.textAlign = 'center';
+  ctx.fillText('Top Bees', bx + bw / 2, by + 19);
+  ctx.font = '14px Segoe UI, Arial';
+  sorted.forEach((b, i) => {
+    const y = by + 42 + i * 20;
+    ctx.fillStyle = b.id === myId ? '#ffe066' : (b.bot ? 'rgba(255,255,255,0.7)' : '#fff');
+    ctx.textAlign = 'left';
+    ctx.fillText((i + 1) + '. ' + b.name + (b.bot ? ' (bot)' : ''), bx + 10, y);
+    ctx.textAlign = 'right';
+    ctx.fillText(b.honey, bx + bw - 10, y);
+    ctx.fillStyle = b.color; ctx.fillRect(bx + 2, y - 10, 4, 12);
+  });
+
+  const ms = Math.min(150, W * 0.28), mx = 12, my = H - ms - 12, k = ms / WORLD;
+  ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(mx, my, ms, ms);
+  flowers.forEach((f, i) => {
+    const o = ownerOf(i);
+    ctx.fillStyle = o ? o.color : 'rgba(255,255,255,0.5)';
+    ctx.fillRect(mx + f.x * k - 1.5, my + f.y * k - 1.5, 3, 3);
+  });
+  ctx.fillStyle = '#111';
+  for (const w of wasps) { ctx.beginPath(); ctx.arc(mx + w.x * k, my + w.y * k, 2.5, 0, 6.28); ctx.fill(); }
+  if (me) { ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(mx + me.x * k, my + me.y * k, 4, 0, 6.28); ctx.fill(); }
+
+  ctx.textAlign = 'left'; ctx.font = '13px Segoe UI, Arial'; ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  const humans = bees.filter(b => !b.bot).length;
+  ctx.fillText(serverName() + ' - ' + humans + ' player' + (humans === 1 ? '' : 's'), mx, my - 8);
+}
+function serverName() { return chosenServer || ''; }
+
+function draw(t) {
+  ctx.fillStyle = '#3f7d35';
+  ctx.fillRect(0, 0, W, H);
+  const v = joined ? view() : null;
+  const bees = v ? v.bees : [], wasps = v ? v.wasps : [];
+  const me = bees.find(b => b.id === myId);
+  if (me) { camX += (me.x - camX) * 0.15; camY += (me.y - camY) * 0.15; }
+  else if (!joined) { camX = WORLD / 2 + Math.cos(t * 0.05) * 600; camY = WORLD / 2 + Math.sin(t * 0.05) * 600; }
+
+  const byId = new Map(bees.map(b => [b.id, b]));
+  const ownerOf = i => (latest && latest.f[i] ? byId.get(latest.f[i]) : null);
+  const claims = new Map();
+  if (latest && joined) for (const [i, id, p] of latest.c) { const b = byId.get(id); if (b) claims.set(i, { color: b.color, p: p / 100 }); }
+
+  ctx.save();
+  ctx.translate(Math.round(W / 2 - camX), Math.round(H / 2 - camY));
+  ctx.fillStyle = '#4a8c3f';
+  ctx.fillRect(0, 0, WORLD, WORLD);
+  ctx.strokeStyle = '#2b5a24'; ctx.lineWidth = 10; ctx.strokeRect(0, 0, WORLD, WORLD);
+
+  const vx0 = camX - W / 2 - 60, vx1 = camX + W / 2 + 60, vy0 = camY - H / 2 - 60, vy1 = camY + H / 2 + 60;
+  const inView = o => o.x > vx0 && o.x < vx1 && o.y > vy0 && o.y < vy1;
+
+  ctx.fillStyle = '#5a9e4c';
+  for (const g of grass) if (inView(g)) { ctx.fillRect(g.x, g.y, 2, g.s); ctx.fillRect(g.x + 4, g.y + 2, 2, g.s - 2); }
+
+  if (joined) flowers.forEach((f, i) => { if (inView(f)) drawFlower(f, ownerOf(i), claims.get(i), t); });
+  for (const b of bees) if (inView(b) && b.id !== myId) drawBee(b, t);
+  if (me) drawBee(me, t);
+  for (const w of wasps) if (inView(w)) drawWasp(w, t);
+
+  ctx.textAlign = 'center'; ctx.font = 'bold 16px Segoe UI, Arial';
+  for (const p of popups) {
+    ctx.globalAlpha = Math.min(1, p.t * 2);
+    ctx.fillStyle = p.color; ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 3;
+    ctx.strokeText(p.text, p.x, p.y); ctx.fillText(p.text, p.x, p.y);
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+
+  if (joined && latest) drawHUD(bees, wasps, me, ownerOf);
+}
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  for (const p of popups) { p.t -= dt; p.y -= 30 * dt; }
+  popups = popups.filter(p => p.t > 0);
+  draw(now / 1000);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+nameInput.focus();
+})();
+</script>
+</body>
+</html>
