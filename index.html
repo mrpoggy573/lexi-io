@@ -53,6 +53,27 @@
     box-shadow: 0 3px 0 #b8860b;
   }
   .small { font-size: 16px; padding: 8px 24px; }
+  #chatBtn {
+    position: fixed; bottom: 12px; right: 92px; z-index: 5; font-size: 14px; padding: 6px 14px;
+    box-shadow: 0 3px 0 #b8860b;
+  }
+  #chat {
+    position: fixed; left: 12px; bottom: 200px; width: 320px; max-width: calc(100% - 24px);
+    z-index: 11; display: flex; flex-direction: column; gap: 4px; pointer-events: none;
+  }
+  #chatLog { display: flex; flex-direction: column; gap: 3px; }
+  .msg {
+    font-size: 14px; color: #fff; background: rgba(0,0,0,0.35); padding: 3px 8px; border-radius: 6px;
+    width: fit-content; max-width: 100%; word-wrap: break-word; transition: opacity 1s;
+  }
+  .msg b { margin-right: 4px; }
+  .msg.sys { color: #ffe066; font-style: italic; }
+  .msg.old { opacity: 0; }
+  #chat.open .msg.old { opacity: 1; }
+  #chatInput {
+    pointer-events: auto; font-size: 15px; padding: 6px 10px; border-radius: 8px; width: 100%;
+    text-align: left; background: rgba(255,255,255,0.92);
+  }
 </style>
 </head>
 <body>
@@ -70,6 +91,7 @@
   <div class="help">
     Move: mouse or finger<br>
     Dash: click, space, or double tap<br>
+    Chat: press Enter<br>
     Hover on a flower to claim it. Your flowers make honey.<br>
     Most honey when time runs out wins.
   </div>
@@ -85,6 +107,11 @@
 </div>
 
 <button id="leaveBtn" class="hidden">Leave</button>
+<button id="chatBtn" class="hidden">Chat</button>
+<div id="chat" class="hidden">
+  <div id="chatLog"></div>
+  <input id="chatInput" class="hidden" maxlength="80" placeholder="Say something (Enter to send)">
+</div>
 
 <script>
 (() => {
@@ -197,6 +224,9 @@ function handle(m) {
     snaps = []; popups = []; latest = null; joined = true; savedResult = false;
     menu.classList.add('hidden');
     $('leaveBtn').classList.remove('hidden');
+    $('chatBtn').classList.remove('hidden');
+    $('chat').classList.remove('hidden');
+    $('chatLog').innerHTML = ''; bubbles.clear();
     statusEl.textContent = '';
   } else if (m.t === 's') {
     snaps.push({ time: performance.now(), data: m });
@@ -205,11 +235,56 @@ function handle(m) {
     onPhase(m);
   } else if (m.t === 'e') {
     popups.push({ x: m.x, y: m.y - 32, text: m.text, color: m.color, t: 1.2 });
+  } else if (m.t === 'chat') {
+    addChat(m);
   } else if (m.t === 'err') {
     statusEl.textContent = m.msg;
     loadServers();
   }
 }
+
+// ---------- chat ----------
+const chatBox = $('chat'), chatLog = $('chatLog'), chatInput = $('chatInput');
+const bubbles = new Map(); // bee id -> { text, until }
+function addChat(m) {
+  const d = document.createElement('div');
+  d.className = 'msg' + (m.sys ? ' sys' : '');
+  if (m.sys) {
+    d.textContent = m.text;
+  } else {
+    const n = document.createElement('b');
+    n.textContent = m.n + ':';
+    n.style.color = m.c;
+    d.append(n, document.createTextNode(m.text));
+    bubbles.set(m.id, { text: m.text, until: performance.now() + 5000 });
+  }
+  chatLog.appendChild(d);
+  while (chatLog.children.length > 8) chatLog.firstChild.remove();
+  setTimeout(() => d.classList.add('old'), 10000);
+}
+function openChat() {
+  if (!joined) return;
+  chatBox.classList.add('open');
+  chatInput.classList.remove('hidden');
+  chatInput.focus();
+}
+function closeChat() {
+  chatBox.classList.remove('open');
+  chatInput.classList.add('hidden');
+  chatInput.value = '';
+  chatInput.blur();
+}
+chatInput.addEventListener('keydown', e => {
+  e.stopPropagation();
+  if (e.key === 'Enter') {
+    const text = chatInput.value.trim();
+    if (text && ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'chat', text }));
+    closeChat();
+  } else if (e.key === 'Escape') {
+    closeChat();
+  }
+});
+$('chatBtn').onclick = () => (chatInput.classList.contains('hidden') ? openChat() : closeChat());
 
 function join() {
   if (!chosenServer) { statusEl.textContent = 'Pick a server first.'; return; }
@@ -227,6 +302,9 @@ function leave() {
 function backToMenu() {
   endScreen.classList.add('hidden');
   $('leaveBtn').classList.add('hidden');
+  $('chatBtn').classList.add('hidden');
+  chatBox.classList.add('hidden');
+  closeChat();
   menu.classList.remove('hidden');
   showBest();
   loadServers();
@@ -288,7 +366,9 @@ canvas.addEventListener('touchend', () => {
   lastTap = now;
 });
 window.addEventListener('keydown', e => {
-  if (e.code === 'Space' && joined && document.activeElement !== nameInput) { wantDash = true; e.preventDefault(); }
+  if (!joined || document.activeElement === nameInput || document.activeElement === chatInput) return;
+  if (e.key === 'Enter') { openChat(); e.preventDefault(); return; }
+  if (e.code === 'Space') { wantDash = true; e.preventDefault(); }
 });
 
 setInterval(() => {
@@ -379,6 +459,17 @@ function drawBee(b, t) {
   ctx.font = 'bold 13px Segoe UI, Arial'; ctx.textAlign = 'center';
   ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.lineWidth = 3;
   ctx.strokeText(b.name, b.x, b.y - 24); ctx.fillText(b.name, b.x, b.y - 24);
+  const bub = bubbles.get(b.id);
+  if (bub && bub.until > performance.now()) {
+    ctx.font = '13px Segoe UI, Arial';
+    const text = bub.text.length > 30 ? bub.text.slice(0, 29) + '…' : bub.text;
+    const w = ctx.measureText(text).width + 14;
+    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.beginPath(); ctx.roundRect(b.x - w / 2, b.y - 62, w, 22, 8); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(b.x - 5, b.y - 40); ctx.lineTo(b.x + 5, b.y - 40); ctx.lineTo(b.x, b.y - 34); ctx.fill();
+    ctx.fillStyle = '#222';
+    ctx.fillText(text, b.x, b.y - 46);
+  }
 }
 
 function drawWasp(w, t) {

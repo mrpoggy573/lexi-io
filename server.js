@@ -27,6 +27,12 @@ const FLOWER_R = 26;
 const COLORS = ['#ff5d73', '#4dabf7', '#b197fc', '#ff922b', '#20c997', '#f06595', '#fcc419', '#74c0fc', '#e64980', '#94d82d'];
 const BOT_NAMES = ['Buzz', 'Honey', 'Pip', 'Clover', 'Dot', 'Maple', 'Sunny', 'Fizz', 'Nectar', 'Poppy', 'Bumble', 'Daisy', 'Juno', 'Milo'];
 
+const CHAT_MAX = 80;
+// words hidden in chat (add more if needed)
+const BLOCKED = ['fuck', 'shit', 'bitch', 'cunt', 'dick', 'pussy', 'nigger', 'nigga', 'faggot', 'retard', 'whore', 'slut'];
+const BLOCKED_RE = new RegExp(BLOCKED.join('|'), 'gi');
+const cleanText = t => t.replace(BLOCKED_RE, w => '*'.repeat(w.length));
+
 const rand = (a, b) => a + Math.random() * (b - a);
 const dist2 = (a, b) => (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -123,13 +129,32 @@ class Room {
       t: 'welcome', id: b.id, room: this.name, world: WORLD, claimTime: CLAIM_TIME, dashCd: DASH_COOLDOWN,
       flowers: this.flowers.map(f => [f.x, f.y, f.petals, f.spin]),
     });
+    this.broadcast({ t: 'chat', sys: 1, text: b.name + ' joined' });
   }
 
   removePlayer(ws) {
     this.clients.delete(ws);
-    if (ws.bee) this.removeBee(ws.bee);
+    if (ws.bee) {
+      this.removeBee(ws.bee);
+      this.broadcast({ t: 'chat', sys: 1, text: ws.bee.name + ' left' });
+    }
     ws.bee = null; ws.room = null;
     this.fillBots();
+  }
+
+  broadcast(obj) {
+    const s = JSON.stringify(obj);
+    for (const ws of this.clients) send(ws, s);
+  }
+
+  chat(ws, raw) {
+    const now = Date.now();
+    if (now - (ws.lastChat || 0) < 1000) return; // one message per second
+    let text = String(raw || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, CHAT_MAX);
+    if (!text) return;
+    ws.lastChat = now;
+    text = cleanText(text);
+    this.broadcast({ t: 'chat', id: ws.bee.id, n: ws.bee.name, c: ws.bee.color, text });
   }
 
   event(b, text, color) {
@@ -362,6 +387,8 @@ wss.on('connection', ws => {
       if (Number.isFinite(a)) ws.bee.input.a = a;
       if (Number.isFinite(mag)) ws.bee.input.m = clamp(mag, 0, 1);
       if (m.d && ws.room.phase === 'play') ws.room.dash(ws.bee);
+    } else if (m.t === 'chat' && ws.bee) {
+      ws.room.chat(ws, m.text);
     } else if (m.t === 'leave' && ws.room) {
       ws.room.removePlayer(ws);
     }
